@@ -1,0 +1,22 @@
+# Rust build output
+/target
+
+# tollbar runtime data
+*.db
+*.db-wal
+*.db-shm
+
+# Local config and secrets (tollbar.toml can hold inline secret values)
+/tollbar.toml
+.env
+.env.*
+
+# Claude Code context (kept local, not shared)
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store

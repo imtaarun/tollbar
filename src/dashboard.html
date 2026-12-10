@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tollbar</title>
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --ink:#1d1d1b; --muted:#6b6b66; --line:#e4e3de;
+          --ok:#1f7a4d; --bad:#b42318; --wait:#b54708; --accent:#2b4acb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141413; --card:#1e1e1c; --ink:#ecebe6; --muted:#9a9993; --line:#33332f;
+            --ok:#4fbf86; --bad:#f07066; --wait:#f0a35e; --accent:#8ea2ff; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:12px; padding:14px 20px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; letter-spacing:-.01em; }
+  header .tag { color:var(--muted); }
+  header form { margin-left:auto; display:flex; gap:6px; }
+  input, button { font:inherit; border:1px solid var(--line); border-radius:8px; padding:6px 10px; background:var(--card); color:var(--ink); }
+  button { cursor:pointer; }
+  button.ok { border-color:var(--ok); color:var(--ok); }
+  button.bad { border-color:var(--bad); color:var(--bad); }
+  main { padding:20px; max-width:1200px; margin:0 auto; display:grid; gap:20px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; overflow-x:auto; }
+  h2 { font-size:15px; margin:0 0 10px; display:flex; gap:8px; align-items:center; }
+  .count { background:var(--wait); color:#fff; border-radius:10px; padding:0 8px; font-size:12px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:6px 8px; border-top:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; border-top:none; }
+  td.mono, .mono { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px; word-break:break-all; }
+  .pill { border-radius:10px; padding:1px 8px; font-size:12px; white-space:nowrap; }
+  .allowed, .approved, .issued { color:var(--ok); }
+  .denied, .leak_blocked, .unauthorized, .out_of_scope, .not_approved, .revoked, .upstream_error { color:var(--bad); }
+  .approval_requested, .pending, .expired { color:var(--wait); }
+  .empty { color:var(--muted); padding:8px 0; }
+  .approval { border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:10px; }
+  .approval pre { white-space:pre-wrap; margin:8px 0; max-height:160px; overflow:auto; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  #status { color:var(--muted); font-size:12px; }
+  .filters { display:flex; gap:8px; margin-bottom:10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>tollbar</h1>
+  <span class="tag">what your agents did, and what they may do</span>
+  <form id="login">
+    <input id="token" type="password" placeholder="Admin token" autocomplete="off">
+    <button>Connect</button>
+  </form>
+</header>
+<main>
+  <div id="status">Paste the admin token to connect.</div>
+  <section>
+    <h2>Waiting for you <span class="count" id="pending-count">0</span></h2>
+    <div id="approvals"></div>
+  </section>
+  <section>
+    <h2>Activity timeline</h2>
+    <div class="filters">
+      <input id="filter" placeholder="Filter by agent, action or decision">
+      <button id="verify">Verify history</button>
+    </div>
+    <table>
+      <thead><tr><th>Time</th><th>Agent</th><th>Action</th><th>Decision</th><th>Status</th><th>Detail</th></tr></thead>
+      <tbody id="events"></tbody>
+    </table>
+  </section>
+  <section>
+    <h2>Leases</h2>
+    <table>
+      <thead><tr><th>Lease</th><th>Agent</th><th>Task</th><th>Scopes</th><th>Expires</th><th></th></tr></thead>
+      <tbody id="leases"></tbody>
+    </table>
+  </section>
+</main>
+<script>
+// Everything shown here can contain agent-controlled text, so it is only
+// ever inserted with textContent, never as HTML.
+let token = "";
+try { token = sessionStorage.getItem("tollbar-token") || ""; } catch (e) {}
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  if (cls) node.className = cls;
+  return node;
+}
+function time(ms) { return ms ? new Date(ms).toLocaleString() : ""; }
+function setStatus(text) { document.getElementById("status").textContent = text; }
+
+async function api(path, options = {}) {
+  const res = await fetch(path, { ...options, headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" } });
+  if (res.status === 401) throw new Error("Wrong or missing admin token.");
+  return res.json();
+}
+
+async function decide(id, decision) {
+  await api(`/v1/approvals/${encodeURIComponent(id)}/${decision}`, { method: "POST" });
+  refresh();
+}
+async function revoke(id) {
+  await api(`/v1/leases/${encodeURIComponent(id)}/revoke`, { method: "POST" });
+  refresh();
+}
+
+function renderApprovals(list) {
+  const box = document.getElementById("approvals");
+  box.replaceChildren();
+  document.getElementById("pending-count").textContent = list.length;
+  if (!list.length) { box.append(el("div", "Nothing needs approval right now.", "empty")); return; }
+  for (const a of list) {
+    const card = el("div", null, "approval");
+    const head = el("div", null, "row");
+    head.append(el("strong", a.agent), el("span", "wants to"), el("span", a.subject, "mono"));
+    card.append(head);
+    if (a.detail) card.append(el("pre", a.detail, "mono"));
+    const actions = el("div", null, "row");
+    const yes = el("button", "Approve", "ok"); yes.onclick = () => decide(a.id, "approve");
+    const no = el("button", "Deny", "bad"); no.onclick = () => decide(a.id, "deny");
+    actions.append(yes, no, el("span", `${a.id} · ${time(a.created_at)}`, "mono"));
+    card.append(actions);
+    box.append(card);
+  }
+}
+
+let lastEvents = [];
+function renderEvents() {
+  const filter = document.getElementById("filter").value.toLowerCase();
+  const body = document.getElementById("events");
+  body.replaceChildren();
+  const rows = lastEvents.filter(e => !filter || [e.agent, e.subject, e.decision, e.kind].join(" ").toLowerCase().includes(filter));
+  if (!rows.length) { const tr = el("tr"); const td = el("td", "No activity yet.", "empty"); td.colSpan = 6; tr.append(td); body.append(tr); return; }
+  for (const e of rows) {
+    const tr = el("tr");
+    tr.append(el("td", time(e.ts)), el("td", e.agent), el("td", e.subject, "mono"),
+              el("td", e.decision.replace(/_/g, " "), "pill " + e.decision), el("td", e.status || ""), el("td", e.detail, "mono"));
+    body.append(tr);
+  }
+}
+
+function renderLeases(list) {
+  const body = document.getElementById("leases");
+  body.replaceChildren();
+  const now = Date.now();
+  for (const l of list) {
+    const active = !l.revoked_at && l.expires_at > now;
+    const tr = el("tr");
+    const cell = el("td");
+    if (active) { const b = el("button", "Revoke", "bad"); b.onclick = () => revoke(l.id); cell.append(b); }
+    else cell.append(el("span", l.revoked_at ? "revoked" : "expired", "pill revoked"));
+    tr.append(el("td", l.id, "mono"), el("td", l.agent), el("td", l.task), el("td", l.scopes.join(", ")), el("td", time(l.expires_at)), cell);
+    body.append(tr);
+  }
+}
+
+async function refresh() {
+  if (!token) return;
+  try {
+    const [approvals, events, leases] = await Promise.all([
+      api("/v1/approvals?pending=true"), api("/v1/events?limit=300"), api("/v1/leases"),
+    ]);
+    renderApprovals(approvals);
+    lastEvents = events; renderEvents();
+    renderLeases(leases);
+    setStatus("Connected · updated " + new Date().toLocaleTimeString());
+  } catch (err) { setStatus(err.message); }
+}
+
+document.getElementById("login").onsubmit = (ev) => {
+  ev.preventDefault();
+  token = document.getElementById("token").value.trim();
+  try { sessionStorage.setItem("tollbar-token", token); } catch (e) {}
+  refresh();
+};
+document.getElementById("filter").oninput = renderEvents;
+document.getElementById("verify").onclick = async () => {
+  try {
+    const r = await api("/v1/verify");
+    setStatus(r.ok ? `History verified: ${r.events} events, nothing edited or deleted.` : `History was changed! Chain breaks at event ${r.broken_at}.`);
+  } catch (err) { setStatus(err.message); }
+};
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>
