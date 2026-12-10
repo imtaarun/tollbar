@@ -1,8 +1,8 @@
 //! SQLite storage for leases, approvals and the activity timeline.
 //! Several tollbar processes (the server and MCP gateways) can share one file.
 
-use anyhow::{bail, Result};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use anyhow::{Result, bail};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -95,8 +95,10 @@ CREATE TABLE IF NOT EXISTS events (
 ";
 
 const LEASE_COLUMNS: &str = "id, agent, scopes, task, created_at, expires_at, revoked_at";
-const APPROVAL_COLUMNS: &str = "id, created_at, agent, lease_id, subject, detail, status, decided_at, decided_by";
-const EVENT_COLUMNS: &str = "seq, ts, agent, lease_id, kind, subject, decision, status, detail, prev_hash, hash";
+const APPROVAL_COLUMNS: &str =
+    "id, created_at, agent, lease_id, subject, detail, status, decided_at, decided_by";
+const EVENT_COLUMNS: &str =
+    "seq, ts, agent, lease_id, kind, subject, decision, status, detail, prev_hash, hash";
 
 impl Store {
     pub fn open(path: &str) -> Result<Store> {
@@ -104,14 +106,22 @@ impl Store {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.execute_batch(SCHEMA)?;
-        Ok(Store { conn: Mutex::new(conn) })
+        Ok(Store {
+            conn: Mutex::new(conn),
+        })
     }
 
     // ---------- leases ----------
 
     /// Creates a lease and returns it with its one-time token.
     /// Only a hash of the token is stored.
-    pub fn create_lease(&self, agent: &str, scopes: &[String], task: &str, ttl_ms: i64) -> Result<(Lease, String)> {
+    pub fn create_lease(
+        &self,
+        agent: &str,
+        scopes: &[String],
+        task: &str,
+        ttl_ms: i64,
+    ) -> Result<(Lease, String)> {
         let token = format!("tb_{}", random_hex(24));
         let token_hash = sha256_hex(token.as_bytes());
         let now = now_ms();
@@ -127,7 +137,15 @@ impl Store {
         self.conn.lock().unwrap().execute(
             "INSERT INTO leases (id, token_hash, agent, scopes, task, created_at, expires_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![lease.id, token_hash, lease.agent, scopes.join(","), lease.task, lease.created_at, lease.expires_at],
+            params![
+                lease.id,
+                token_hash,
+                lease.agent,
+                scopes.join(","),
+                lease.task,
+                lease.created_at,
+                lease.expires_at
+            ],
         )?;
         Ok((lease, token))
     }
@@ -135,7 +153,9 @@ impl Store {
     pub fn lease_by_token(&self, token: &str) -> Result<Option<Lease>> {
         let sql = format!("SELECT {LEASE_COLUMNS} FROM leases WHERE token_hash = ?1");
         let conn = self.conn.lock().unwrap();
-        Ok(conn.query_row(&sql, [sha256_hex(token.as_bytes())], row_to_lease).optional()?)
+        Ok(conn
+            .query_row(&sql, [sha256_hex(token.as_bytes())], row_to_lease)
+            .optional()?)
     }
 
     pub fn lease_by_id(&self, id: &str) -> Result<Option<Lease>> {
@@ -163,7 +183,13 @@ impl Store {
 
     // ---------- approvals ----------
 
-    pub fn create_approval(&self, agent: &str, lease_id: &str, subject: &str, detail: &str) -> Result<Approval> {
+    pub fn create_approval(
+        &self,
+        agent: &str,
+        lease_id: &str,
+        subject: &str,
+        detail: &str,
+    ) -> Result<Approval> {
         let approval = Approval {
             id: format!("ap_{}", random_hex(5)),
             created_at: now_ms(),
@@ -178,7 +204,14 @@ impl Store {
         self.conn.lock().unwrap().execute(
             "INSERT INTO approvals (id, created_at, agent, lease_id, subject, detail, status)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending')",
-            params![approval.id, approval.created_at, agent, lease_id, subject, detail],
+            params![
+                approval.id,
+                approval.created_at,
+                agent,
+                lease_id,
+                subject,
+                detail
+            ],
         )?;
         Ok(approval)
     }
@@ -190,8 +223,14 @@ impl Store {
     }
 
     pub fn list_approvals(&self, only_pending: bool, limit: i64) -> Result<Vec<Approval>> {
-        let filter = if only_pending { "WHERE status = 'pending'" } else { "" };
-        let sql = format!("SELECT {APPROVAL_COLUMNS} FROM approvals {filter} ORDER BY created_at DESC LIMIT ?1");
+        let filter = if only_pending {
+            "WHERE status = 'pending'"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "SELECT {APPROVAL_COLUMNS} FROM approvals {filter} ORDER BY created_at DESC LIMIT ?1"
+        );
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map([limit], row_to_approval)?;
@@ -221,7 +260,11 @@ impl Store {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         event.prev_hash = tx
-            .query_row("SELECT hash FROM events ORDER BY seq DESC LIMIT 1", [], |r| r.get(0))
+            .query_row(
+                "SELECT hash FROM events ORDER BY seq DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
             .optional()?
             .unwrap_or_default();
         event.hash = event_hash(&event);
@@ -270,7 +313,15 @@ impl Store {
 
 fn event_hash(e: &Event) -> String {
     let fields = serde_json::json!([
-        e.prev_hash, e.ts, e.agent, e.lease_id, e.kind, e.subject, e.decision, e.status, e.detail
+        e.prev_hash,
+        e.ts,
+        e.agent,
+        e.lease_id,
+        e.kind,
+        e.subject,
+        e.decision,
+        e.status,
+        e.detail
     ]);
     sha256_hex(fields.to_string().as_bytes())
 }
@@ -280,7 +331,11 @@ fn row_to_lease(r: &rusqlite::Row) -> rusqlite::Result<Lease> {
     Ok(Lease {
         id: r.get(0)?,
         agent: r.get(1)?,
-        scopes: scopes.split(',').filter(|s| !s.is_empty()).map(String::from).collect(),
+        scopes: scopes
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect(),
         task: r.get(3)?,
         created_at: r.get(4)?,
         expires_at: r.get(5)?,
@@ -329,19 +384,30 @@ mod tests {
     #[test]
     fn lease_lifecycle() {
         let store = temp_store();
-        let (lease, token) = store.create_lease("bot", &["github".into()], "triage", 60_000).unwrap();
+        let (lease, token) = store
+            .create_lease("bot", &["github".into()], "triage", 60_000)
+            .unwrap();
         let found = store.lease_by_token(&token).unwrap().unwrap();
         assert_eq!(found.id, lease.id);
         assert!(found.revoked_at.is_none() && found.expires_at > now_ms());
         assert!(store.lease_by_token("tb_wrong").unwrap().is_none());
         assert!(store.revoke_lease(&lease.id).unwrap());
-        assert!(store.lease_by_token(&token).unwrap().unwrap().revoked_at.is_some());
+        assert!(
+            store
+                .lease_by_token(&token)
+                .unwrap()
+                .unwrap()
+                .revoked_at
+                .is_some()
+        );
     }
 
     #[test]
     fn approvals_decide_once() {
         let store = temp_store();
-        let a = store.create_approval("bot", "ls_1", "POST /github/x", "").unwrap();
+        let a = store
+            .create_approval("bot", "ls_1", "POST /github/x", "")
+            .unwrap();
         assert!(store.decide_approval(&a.id, "approved", "cli").unwrap());
         assert!(!store.decide_approval(&a.id, "denied", "cli").unwrap());
         assert_eq!(store.approval(&a.id).unwrap().unwrap().status, "approved");
@@ -351,11 +417,21 @@ mod tests {
     fn chain_detects_tampering() {
         let store = temp_store();
         for i in 0..3 {
-            store.record(Event { agent: "bot".into(), subject: format!("GET /x/{i}"), ..Default::default() }).unwrap();
+            store
+                .record(Event {
+                    agent: "bot".into(),
+                    subject: format!("GET /x/{i}"),
+                    ..Default::default()
+                })
+                .unwrap();
         }
         assert_eq!(store.verify_chain().unwrap(), Ok(3));
-        store.conn.lock().unwrap()
-            .execute("UPDATE events SET decision = 'allowed' WHERE seq = 2", []).unwrap();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE events SET decision = 'allowed' WHERE seq = 2", [])
+            .unwrap();
         assert_eq!(store.verify_chain().unwrap(), Err(2));
     }
 }

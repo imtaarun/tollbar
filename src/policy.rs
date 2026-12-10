@@ -35,7 +35,10 @@ pub fn tool_subject(server: &str, tool: &str) -> String {
 pub fn decide(agent: &Agent, subject: &str) -> (Action, String) {
     for rule in &agent.rules {
         if glob_match(&rule.pattern, subject) {
-            return (Action::parse(&rule.action), format!("rule '{}'", rule.pattern));
+            return (
+                Action::parse(&rule.action),
+                format!("rule '{}'", rule.pattern),
+            );
         }
     }
     (Action::parse(&agent.default), "default".to_string())
@@ -54,23 +57,47 @@ mod tests {
             default: default.into(),
             rules: rules
                 .iter()
-                .map(|(p, a)| Rule { pattern: p.to_string(), action: a.to_string() })
+                .map(|(p, a)| Rule {
+                    pattern: p.to_string(),
+                    action: a.to_string(),
+                })
                 .collect(),
         }
     }
 
     #[test]
     fn first_match_wins() {
-        let a = agent("allow", &[("DELETE *", "deny"), ("POST /github/repos/*/issues", "approve")]);
-        assert_eq!(decide(&a, &http_subject("delete", "github", "/repos/a/b")).0, Action::Deny);
-        assert_eq!(decide(&a, &http_subject("POST", "github", "repos/a/b/issues")).0, Action::Approve);
-        assert_eq!(decide(&a, &http_subject("GET", "github", "/user")).0, Action::Allow);
+        let a = agent(
+            "allow",
+            &[
+                ("DELETE *", "deny"),
+                ("POST /github/repos/*/issues", "approve"),
+            ],
+        );
+        assert_eq!(
+            decide(&a, &http_subject("delete", "github", "/repos/a/b")).0,
+            Action::Deny
+        );
+        assert_eq!(
+            decide(&a, &http_subject("POST", "github", "repos/a/b/issues")).0,
+            Action::Approve
+        );
+        assert_eq!(
+            decide(&a, &http_subject("GET", "github", "/user")).0,
+            Action::Allow
+        );
     }
 
     #[test]
     fn default_deny_and_tools() {
         let a = agent("deny", &[("tool:github/get_*", "allow")]);
-        assert_eq!(decide(&a, &tool_subject("github", "get_issue")).0, Action::Allow);
-        assert_eq!(decide(&a, &tool_subject("github", "delete_repo")).0, Action::Deny);
+        assert_eq!(
+            decide(&a, &tool_subject("github", "get_issue")).0,
+            Action::Allow
+        );
+        assert_eq!(
+            decide(&a, &tool_subject("github", "delete_repo")).0,
+            Action::Deny
+        );
     }
 }

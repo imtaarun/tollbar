@@ -7,20 +7,30 @@ mod proxy;
 mod store;
 mod util;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use config::Config;
-use gate::{mint_lease, Gate};
+use gate::{Gate, mint_lease};
 use store::{Event, Store};
 
 #[derive(Parser)]
-#[command(name = "tollbar", version, about = "Credential broker for AI agents: short-lived tokens, human approval, activity timeline, leak guard.")]
+#[command(
+    name = "tollbar",
+    version,
+    about = "Credential broker for AI agents: short-lived tokens, human approval, activity timeline, leak guard."
+)]
 struct Cli {
     /// Path to the config file.
-    #[arg(long, short, global = true, env = "TOLLBAR_CONFIG", default_value = "tollbar.toml")]
+    #[arg(
+        long,
+        short,
+        global = true,
+        env = "TOLLBAR_CONFIG",
+        default_value = "tollbar.toml"
+    )]
     config: PathBuf,
     #[command(subcommand)]
     command: Command,
@@ -114,37 +124,70 @@ async fn run(cli: Cli) -> Result<i32> {
         Command::Serve => {
             let listen = config.listen.clone();
             if config.admin_token().is_none() {
-                eprintln!("tollbar: {} is not set, so the dashboard and admin API are locked.", config.admin_token_env);
+                eprintln!(
+                    "tollbar: {} is not set, so the dashboard and admin API are locked.",
+                    config.admin_token_env
+                );
             }
             let gate = Arc::new(Gate::new(config)?);
-            let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
+            let listener = tokio::net::TcpListener::bind(&listen)
+                .await
+                .with_context(|| format!("could not listen on {listen}"))?;
             eprintln!("tollbar: listening on http://{listen}  (dashboard at /)");
             axum::serve(listener, proxy::router(gate)).await?;
             Ok(0)
         }
-        Command::Lease { agent, ttl, task, only } => {
+        Command::Lease {
+            agent,
+            ttl,
+            task,
+            only,
+        } => {
             let store = Store::open(&config.database)?;
             let (lease, token) = mint_lease(&config, &store, &agent, ttl.as_deref(), &task, &only)?;
-            eprintln!("lease {} for '{}' covering {} (expires {})", lease.id, lease.agent, lease.scopes.join(", "), when(lease.expires_at));
+            eprintln!(
+                "lease {} for '{}' covering {} (expires {})",
+                lease.id,
+                lease.agent,
+                lease.scopes.join(", "),
+                when(lease.expires_at)
+            );
             println!("{token}");
             Ok(0)
         }
-        Command::Run { agent, ttl, task, only, command } => {
+        Command::Run {
+            agent,
+            ttl,
+            task,
+            only,
+            command,
+        } => {
             let store = Store::open(&config.database)?;
             let (lease, token) = mint_lease(&config, &store, &agent, ttl.as_deref(), &task, &only)?;
             let base = config.public_url();
             let mut child = std::process::Command::new(&command[0]);
-            child.args(&command[1..]).env("TOLLBAR_TOKEN", &token).env("TOLLBAR_URL", &base);
+            child
+                .args(&command[1..])
+                .env("TOLLBAR_TOKEN", &token)
+                .env("TOLLBAR_URL", &base);
             for scope in &lease.scopes {
                 if let Some(upstream) = config.upstreams.get(scope) {
                     for (var, template) in &upstream.env {
-                        let value = template.replace("{token}", &token).replace("{base}", &format!("{base}/u/{scope}"));
+                        let value = template
+                            .replace("{token}", &token)
+                            .replace("{base}", &format!("{base}/u/{scope}"));
                         child.env(var, value);
                     }
                 }
             }
-            eprintln!("tollbar: running with lease {} ({})", lease.id, lease.scopes.join(", "));
-            let status = child.status().with_context(|| format!("could not start {}", command[0]))?;
+            eprintln!(
+                "tollbar: running with lease {} ({})",
+                lease.id,
+                lease.scopes.join(", ")
+            );
+            let status = child
+                .status()
+                .with_context(|| format!("could not start {}", command[0]))?;
             store.revoke_lease(&lease.id)?;
             store.record(Event {
                 agent: lease.agent.clone(),
@@ -168,7 +211,13 @@ async fn run(cli: Cli) -> Result<i32> {
                 println!("Nothing is waiting for approval.");
             }
             for a in list {
-                println!("{}  {}  {} wants to {}", a.id, when(a.created_at), a.agent, a.subject);
+                println!(
+                    "{}  {}  {} wants to {}",
+                    a.id,
+                    when(a.created_at),
+                    a.agent,
+                    a.subject
+                );
                 if !a.detail.is_empty() {
                     println!("    {}", gate::truncate(&a.detail.replace('\n', " "), 200));
                 }
@@ -182,8 +231,20 @@ async fn run(cli: Cli) -> Result<i32> {
             let mut events = store.list_events(limit, agent.as_deref())?;
             events.reverse();
             for e in events {
-                let status = if e.status > 0 { e.status.to_string() } else { "-".into() };
-                println!("{}  {:<14} {:<18} {:<4} {}  ({})", when(e.ts), e.agent, e.decision, status, e.subject, e.detail);
+                let status = if e.status > 0 {
+                    e.status.to_string()
+                } else {
+                    "-".into()
+                };
+                println!(
+                    "{}  {:<14} {:<18} {:<4} {}  ({})",
+                    when(e.ts),
+                    e.agent,
+                    e.decision,
+                    status,
+                    e.subject,
+                    e.detail
+                );
             }
             Ok(0)
         }
@@ -223,7 +284,10 @@ async fn run(cli: Cli) -> Result<i32> {
 
 fn init(path: &PathBuf, force: bool) -> Result<i32> {
     if path.exists() && !force {
-        bail!("{} already exists (use --force to overwrite)", path.display());
+        bail!(
+            "{} already exists (use --force to overwrite)",
+            path.display()
+        );
     }
     std::fs::write(path, config::EXAMPLE)?;
     println!("Wrote {}.", path.display());
@@ -255,6 +319,10 @@ fn decide(config: &Config, id: &str, status: &str) -> Result<i32> {
 
 fn when(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms)
-        .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string())
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        })
         .unwrap_or_default()
 }

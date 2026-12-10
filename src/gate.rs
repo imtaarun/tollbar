@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use crate::config::{Agent, Config};
 use crate::guard::Guard;
-use crate::policy::{decide, Action};
+use crate::policy::{Action, decide};
 use crate::store::{Event, Lease, Store};
 use crate::util::{now_ms, parse_duration_ms};
 
@@ -31,7 +31,11 @@ pub struct Stop {
 
 impl Stop {
     fn new(status: u16, decision: &'static str, reason: impl Into<String>) -> Stop {
-        Stop { status, decision, reason: reason.into() }
+        Stop {
+            status,
+            decision,
+            reason: reason.into(),
+        }
     }
 }
 
@@ -41,7 +45,14 @@ impl Gate {
         let guard = Guard::new(&secrets, &config.leak_guard.extra_patterns)?;
         let store = Store::open(&config.database)?;
         let approval_timeout_ms = parse_duration_ms(&config.approval_timeout)?;
-        Ok(Gate { config, store, guard, secrets, http: reqwest::Client::new(), approval_timeout_ms })
+        Ok(Gate {
+            config,
+            store,
+            guard,
+            secrets,
+            http: reqwest::Client::new(),
+            approval_timeout_ms,
+        })
     }
 
     pub fn agent(&self, name: &str) -> Option<&Agent> {
@@ -50,8 +61,13 @@ impl Gate {
 
     /// Finds the lease for a token and checks it may use `scope`
     /// (an upstream or MCP server name).
-    pub fn check_lease(&self, token: Option<&str>, scope: &str) -> std::result::Result<Lease, Stop> {
-        let token = token.ok_or_else(|| Stop::new(401, "unauthorized", "missing tollbar lease token"))?;
+    pub fn check_lease(
+        &self,
+        token: Option<&str>,
+        scope: &str,
+    ) -> std::result::Result<Lease, Stop> {
+        let token =
+            token.ok_or_else(|| Stop::new(401, "unauthorized", "missing tollbar lease token"))?;
         let lease = self
             .store
             .lease_by_token(token)
@@ -64,10 +80,18 @@ impl Gate {
             return Err(Stop::new(401, "unauthorized", "lease expired"));
         }
         if !lease.scopes.iter().any(|s| s == scope) {
-            return Err(Stop::new(403, "out_of_scope", format!("lease does not cover '{scope}'")));
+            return Err(Stop::new(
+                403,
+                "out_of_scope",
+                format!("lease does not cover '{scope}'"),
+            ));
         }
         if self.agent(&lease.agent).is_none() {
-            return Err(Stop::new(403, "denied", format!("agent '{}' is no longer configured", lease.agent)));
+            return Err(Stop::new(
+                403,
+                "denied",
+                format!("agent '{}' is no longer configured", lease.agent),
+            ));
         }
         Ok(lease)
     }
@@ -78,9 +102,11 @@ impl Gate {
             return Ok(None);
         }
         match self.guard.find(text) {
-            Some(what) if self.config.leak_guard.mode == "block" => {
-                Err(Stop::new(403, "leak_blocked", format!("blocked: request contains a {what}")))
-            }
+            Some(what) if self.config.leak_guard.mode == "block" => Err(Stop::new(
+                403,
+                "leak_blocked",
+                format!("blocked: request contains a {what}"),
+            )),
             Some(what) => Ok(Some(format!("leak warning: {what}"))),
             None => Ok(None),
         }
@@ -88,7 +114,12 @@ impl Gate {
 
     /// Applies the agent's rules. Waits for a human when the rule says "approve".
     /// Returns a note for the timeline when allowed.
-    pub async fn check_policy(&self, lease: &Lease, subject: &str, detail: &str) -> std::result::Result<String, Stop> {
+    pub async fn check_policy(
+        &self,
+        lease: &Lease,
+        subject: &str,
+        detail: &str,
+    ) -> std::result::Result<String, Stop> {
         let agent = self.agent(&lease.agent).expect("checked in check_lease");
         let (action, why) = decide(agent, subject);
         match action {
@@ -98,7 +129,11 @@ impl Gate {
                 if self.wait_for_approval(lease, subject, detail).await {
                     Ok(format!("approved by a human ({why})"))
                 } else {
-                    Err(Stop::new(403, "not_approved", format!("needs human approval ({why}); it was denied or timed out")))
+                    Err(Stop::new(
+                        403,
+                        "not_approved",
+                        format!("needs human approval ({why}); it was denied or timed out"),
+                    ))
                 }
             }
         }
@@ -106,14 +141,27 @@ impl Gate {
 
     async fn wait_for_approval(&self, lease: &Lease, subject: &str, detail: &str) -> bool {
         let detail = self.guard.redact(&truncate(detail, 600));
-        let approval = match self.store.create_approval(&lease.agent, &lease.id, subject, &detail) {
+        let approval = match self
+            .store
+            .create_approval(&lease.agent, &lease.id, subject, &detail)
+        {
             Ok(a) => a,
             Err(_) => return false,
         };
-        self.record(lease, "approval", subject, "approval_requested", 0, &approval.id);
+        self.record(
+            lease,
+            "approval",
+            subject,
+            "approval_requested",
+            0,
+            &approval.id,
+        );
         let message = format!(
             "tollbar: agent '{}' wants to {subject}\nTask: {}\nApprove: tollbar approve {}\nDashboard: {}",
-            lease.agent, lease.task, approval.id, self.config.public_url()
+            lease.agent,
+            lease.task,
+            approval.id,
+            self.config.public_url()
         );
         self.notify(&message).await;
 
@@ -128,7 +176,9 @@ impl Gate {
                 }
             }
         }
-        let _ = self.store.decide_approval(&approval.id, "expired", "timeout");
+        let _ = self
+            .store
+            .decide_approval(&approval.id, "expired", "timeout");
         false
     }
 
@@ -140,9 +190,19 @@ impl Gate {
             return;
         }
         let request = match notify.kind.as_str() {
-            "slack" => self.http.post(&notify.url).json(&serde_json::json!({ "text": text })),
-            "discord" => self.http.post(&notify.url).json(&serde_json::json!({ "content": text })),
-            "ntfy" => self.http.post(&notify.url).header("Title", "tollbar approval needed").body(text.to_string()),
+            "slack" => self
+                .http
+                .post(&notify.url)
+                .json(&serde_json::json!({ "text": text })),
+            "discord" => self
+                .http
+                .post(&notify.url)
+                .json(&serde_json::json!({ "content": text })),
+            "ntfy" => self
+                .http
+                .post(&notify.url)
+                .header("Title", "tollbar approval needed")
+                .body(text.to_string()),
             _ => return,
         };
         if let Err(e) = request.timeout(Duration::from_secs(5)).send().await {
@@ -151,12 +211,37 @@ impl Gate {
     }
 
     /// Writes one line to the activity timeline.
-    pub fn record(&self, lease: &Lease, kind: &str, subject: &str, decision: &str, status: i64, detail: &str) {
-        self.record_raw(&lease.agent, &lease.id, kind, subject, decision, status, detail);
+    pub fn record(
+        &self,
+        lease: &Lease,
+        kind: &str,
+        subject: &str,
+        decision: &str,
+        status: i64,
+        detail: &str,
+    ) {
+        self.record_raw(
+            &lease.agent,
+            &lease.id,
+            kind,
+            subject,
+            decision,
+            status,
+            detail,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn record_raw(&self, agent: &str, lease_id: &str, kind: &str, subject: &str, decision: &str, status: i64, detail: &str) {
+    pub fn record_raw(
+        &self,
+        agent: &str,
+        lease_id: &str,
+        kind: &str,
+        subject: &str,
+        decision: &str,
+        status: i64,
+        detail: &str,
+    ) {
         let event = Event {
             agent: agent.to_string(),
             lease_id: lease_id.to_string(),
@@ -194,9 +279,17 @@ pub fn mint_lease(
         None => max_ttl,
     };
     if ttl_ms > max_ttl {
-        anyhow::bail!("ttl is longer than agent '{agent_name}' max_ttl ({})", agent.max_ttl);
+        anyhow::bail!(
+            "ttl is longer than agent '{agent_name}' max_ttl ({})",
+            agent.max_ttl
+        );
     }
-    let allowed: Vec<String> = agent.upstreams.iter().chain(agent.mcp.iter()).cloned().collect();
+    let allowed: Vec<String> = agent
+        .upstreams
+        .iter()
+        .chain(agent.mcp.iter())
+        .cloned()
+        .collect();
     let scopes = if only.is_empty() {
         allowed
     } else {

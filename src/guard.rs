@@ -32,7 +32,8 @@ impl Guard {
             patterns.push((name.to_string(), Regex::new(pattern).unwrap()));
         }
         for pattern in extra_patterns {
-            let regex = Regex::new(pattern).with_context(|| format!("bad leak_guard pattern '{pattern}'"))?;
+            let regex = Regex::new(pattern)
+                .with_context(|| format!("bad leak_guard pattern '{pattern}'"))?;
             patterns.push(("custom pattern".to_string(), regex));
         }
         let secrets = secrets
@@ -67,7 +68,9 @@ impl Guard {
             }
         }
         for (name, regex) in &self.patterns {
-            out = regex.replace_all(&out, format!("[REDACTED:{name}]")).into_owned();
+            out = regex
+                .replace_all(&out, format!("[REDACTED:{name}]"))
+                .into_owned();
         }
         out
     }
@@ -96,10 +99,19 @@ mod tests {
     #[test]
     fn finds_real_and_pattern_secrets() {
         let g = guard();
-        assert_eq!(g.find("token=real-github-secret-123").unwrap(), "real secret 'github'");
-        assert_eq!(g.find("use AKIAABCDEFGHIJKLMNOP please").unwrap(), "aws access key");
+        assert_eq!(
+            g.find("token=real-github-secret-123").unwrap(),
+            "real secret 'github'"
+        );
+        assert_eq!(
+            g.find("use AKIAABCDEFGHIJKLMNOP please").unwrap(),
+            "aws access key"
+        );
         assert_eq!(g.find("key acme_12345678").unwrap(), "custom pattern");
-        assert!(g.find("abc is not a secret, and neither is this sentence").is_none());
+        assert!(
+            g.find("abc is not a secret, and neither is this sentence")
+                .is_none()
+        );
     }
 
     #[test]

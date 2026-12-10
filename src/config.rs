@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -45,7 +45,10 @@ pub struct LeakGuardConfig {
 
 impl Default for LeakGuardConfig {
     fn default() -> Self {
-        LeakGuardConfig { mode: default_guard_mode(), extra_patterns: vec![] }
+        LeakGuardConfig {
+            mode: default_guard_mode(),
+            extra_patterns: vec![],
+        }
     }
 }
 
@@ -114,23 +117,46 @@ pub struct Rule {
     pub action: String,
 }
 
-fn default_database() -> String { "tollbar.db".into() }
-fn default_listen() -> String { "127.0.0.1:7878".into() }
-fn default_admin_token_env() -> String { "TOLLBAR_ADMIN_TOKEN".into() }
-fn default_approval_timeout() -> String { "2m".into() }
-fn default_guard_mode() -> String { "block".into() }
-fn default_auth_header() -> String { "authorization".into() }
-fn default_auth_format() -> String { "Bearer {secret}".into() }
-fn default_max_ttl() -> String { "1h".into() }
-fn default_action() -> String { "allow".into() }
+fn default_database() -> String {
+    "tollbar.db".into()
+}
+fn default_listen() -> String {
+    "127.0.0.1:7878".into()
+}
+fn default_admin_token_env() -> String {
+    "TOLLBAR_ADMIN_TOKEN".into()
+}
+fn default_approval_timeout() -> String {
+    "2m".into()
+}
+fn default_guard_mode() -> String {
+    "block".into()
+}
+fn default_auth_header() -> String {
+    "authorization".into()
+}
+fn default_auth_format() -> String {
+    "Bearer {secret}".into()
+}
+fn default_max_ttl() -> String {
+    "1h".into()
+}
+fn default_action() -> String {
+    "allow".into()
+}
 
 const ACTIONS: [&str; 3] = ["allow", "deny", "approve"];
 
 impl Config {
     pub fn load(path: &Path) -> Result<Config> {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("could not read {} (run `tollbar init` to create one)", path.display()))?;
-        let config: Config = toml::from_str(&text).with_context(|| format!("invalid {}", path.display()))?;
+        let text = std::fs::read_to_string(path).with_context(|| {
+            format!(
+                "could not read {} (run `tollbar init` to create one)",
+                path.display()
+            )
+        })?;
+        let config: Config =
+            toml::from_str(&text).with_context(|| format!("invalid {}", path.display()))?;
         config.check()?;
         Ok(config)
     }
@@ -143,7 +169,10 @@ impl Config {
         }
         for (name, upstream) in &self.upstreams {
             if !self.secrets.contains_key(&upstream.secret) {
-                bail!("upstream '{name}' uses unknown secret '{}'", upstream.secret);
+                bail!(
+                    "upstream '{name}' uses unknown secret '{}'",
+                    upstream.secret
+                );
             }
         }
         for (name, server) in &self.mcp {
@@ -163,7 +192,11 @@ impl Config {
             }
             for rule in &agent.rules {
                 if !ACTIONS.contains(&rule.action.as_str()) {
-                    bail!("agent '{name}': rule '{}' has unknown action '{}'", rule.pattern, rule.action);
+                    bail!(
+                        "agent '{name}': rule '{}' has unknown action '{}'",
+                        rule.pattern,
+                        rule.action
+                    );
                 }
             }
             for upstream in &agent.upstreams {
@@ -185,7 +218,8 @@ impl Config {
         let mut out = HashMap::new();
         for (name, source) in &self.secrets {
             let value = if let Some(var) = &source.env {
-                std::env::var(var).with_context(|| format!("secret '{name}': env var {var} is not set"))?
+                std::env::var(var)
+                    .with_context(|| format!("secret '{name}': env var {var} is not set"))?
             } else if let Some(file) = &source.file {
                 std::fs::read_to_string(file)
                     .with_context(|| format!("secret '{name}': could not read {file}"))?
@@ -213,7 +247,9 @@ impl Config {
     }
 
     pub fn admin_token(&self) -> Option<String> {
-        std::env::var(&self.admin_token_env).ok().filter(|t| !t.is_empty())
+        std::env::var(&self.admin_token_env)
+            .ok()
+            .filter(|t| !t.is_empty())
     }
 }
 

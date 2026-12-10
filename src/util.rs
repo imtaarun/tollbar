@@ -1,4 +1,4 @@
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -88,9 +88,18 @@ mod tests {
     #[test]
     fn globs() {
         assert!(glob_match("DELETE *", "DELETE /github/repos/a/b"));
-        assert!(glob_match("POST /github/repos/*/issues", "POST /github/repos/a/b/issues"));
-        assert!(!glob_match("POST /github/repos/*/issues", "POST /github/repos/a/b/pulls"));
-        assert!(glob_match("tool:github/delete_*", "tool:github/delete_file"));
+        assert!(glob_match(
+            "POST /github/repos/*/issues",
+            "POST /github/repos/a/b/issues"
+        ));
+        assert!(!glob_match(
+            "POST /github/repos/*/issues",
+            "POST /github/repos/a/b/pulls"
+        ));
+        assert!(glob_match(
+            "tool:github/delete_*",
+            "tool:github/delete_file"
+        ));
         assert!(glob_match("*", ""));
         assert!(!glob_match("GET /a", "GET /ab"));
     }

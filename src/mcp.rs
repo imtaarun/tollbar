@@ -5,17 +5,22 @@
 //! The client and the model never see the keys.
 
 use anyhow::{Context, Result};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::process::Stdio;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
-use crate::gate::{mint_lease, Gate, Stop};
+use crate::gate::{Gate, Stop, mint_lease};
 use crate::policy::tool_subject;
 
-pub async fn run(gate: Arc<Gate>, agent: &str, server_name: &str, ttl: Option<&str>) -> Result<i32> {
+pub async fn run(
+    gate: Arc<Gate>,
+    agent: &str,
+    server_name: &str,
+    ttl: Option<&str>,
+) -> Result<i32> {
     let server = gate
         .config
         .mcp
@@ -24,7 +29,14 @@ pub async fn run(gate: Arc<Gate>, agent: &str, server_name: &str, ttl: Option<&s
 
     // One lease per session, limited to this server, revoked when the session ends.
     let task = format!("mcp session: {server_name}");
-    let (lease, token) = mint_lease(&gate.config, &gate.store, agent, ttl, &task, &[server_name.to_string()])?;
+    let (lease, token) = mint_lease(
+        &gate.config,
+        &gate.store,
+        agent,
+        ttl,
+        &task,
+        &[server_name.to_string()],
+    )?;
 
     let mut command = Command::new(&server.command[0]);
     command.args(&server.command[1..]);
@@ -37,7 +49,10 @@ pub async fn run(gate: Arc<Gate>, agent: &str, server_name: &str, ttl: Option<&s
         .stderr(Stdio::inherit())
         .spawn()
         .with_context(|| format!("could not start mcp server '{server_name}'"))?;
-    eprintln!("tollbar: guarding mcp server '{server_name}' for agent '{agent}' (lease {})", lease.id);
+    eprintln!(
+        "tollbar: guarding mcp server '{server_name}' for agent '{agent}' (lease {})",
+        lease.id
+    );
 
     let (to_child, mut child_rx) = mpsc::channel::<String>(64);
     let (to_client, mut client_rx) = mpsc::channel::<String>(64);
@@ -46,7 +61,11 @@ pub async fn run(gate: Arc<Gate>, agent: &str, server_name: &str, ttl: Option<&s
     let mut child_stdin = child.stdin.take().unwrap();
     let child_writer = tokio::spawn(async move {
         while let Some(line) = child_rx.recv().await {
-            if child_stdin.write_all(format!("{line}\n").as_bytes()).await.is_err() {
+            if child_stdin
+                .write_all(format!("{line}\n").as_bytes())
+                .await
+                .is_err()
+            {
                 break;
             }
             let _ = child_stdin.flush().await;
@@ -57,7 +76,11 @@ pub async fn run(gate: Arc<Gate>, agent: &str, server_name: &str, ttl: Option<&s
     let client_writer = tokio::spawn(async move {
         let mut stdout = tokio::io::stdout();
         while let Some(line) = client_rx.recv().await {
-            if stdout.write_all(format!("{line}\n").as_bytes()).await.is_err() {
+            if stdout
+                .write_all(format!("{line}\n").as_bytes())
+                .await
+                .is_err()
+            {
                 break;
             }
             let _ = stdout.flush().await;
@@ -71,7 +94,11 @@ pub async fn run(gate: Arc<Gate>, agent: &str, server_name: &str, ttl: Option<&s
     tokio::spawn(async move {
         let mut lines = BufReader::new(child_stdout).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            if redact_tx.send(redact_gate.guard.redact(&line)).await.is_err() {
+            if redact_tx
+                .send(redact_gate.guard.redact(&line))
+                .await
+                .is_err()
+            {
                 break;
             }
         }
@@ -86,8 +113,14 @@ pub async fn run(gate: Arc<Gate>, agent: &str, server_name: &str, ttl: Option<&s
             let (to_child, to_client) = (to_child.clone(), to_client.clone());
             tokio::spawn(async move {
                 match check_tool_call(&gate, &token, &server_name, &message).await {
-                    Ok(()) => { let _ = to_child.send(line).await; }
-                    Err(stop) => { let _ = to_client.send(tool_error(&message["id"], &stop.reason)).await; }
+                    Ok(()) => {
+                        let _ = to_child.send(line).await;
+                    }
+                    Err(stop) => {
+                        let _ = to_client
+                            .send(tool_error(&message["id"], &stop.reason))
+                            .await;
+                    }
                 }
             });
         } else {
@@ -100,13 +133,25 @@ pub async fn run(gate: Arc<Gate>, agent: &str, server_name: &str, ttl: Option<&s
     let _ = child_writer.await;
     let status = child.wait().await?;
     gate.store.revoke_lease(&lease.id)?;
-    gate.record(&lease, "lease", "mcp session ended", "revoked", 0, "session closed");
+    gate.record(
+        &lease,
+        "lease",
+        "mcp session ended",
+        "revoked",
+        0,
+        "session closed",
+    );
     drop(to_client);
     let _ = client_writer.await;
     Ok(status.code().unwrap_or(0))
 }
 
-async fn check_tool_call(gate: &Gate, token: &str, server: &str, message: &Value) -> std::result::Result<(), Stop> {
+async fn check_tool_call(
+    gate: &Gate,
+    token: &str,
+    server: &str,
+    message: &Value,
+) -> std::result::Result<(), Stop> {
     let tool = message["params"]["name"].as_str().unwrap_or("unknown");
     let arguments = message["params"]["arguments"].to_string();
     let subject = tool_subject(server, tool);
@@ -114,14 +159,25 @@ async fn check_tool_call(gate: &Gate, token: &str, server: &str, message: &Value
     // The lease is checked on every call, so revoking it in the dashboard
     // cuts the agent off immediately.
     let lease = gate.check_lease(Some(token), server).inspect_err(|stop| {
-        gate.record_raw("unknown", "", "mcp", &subject, stop.decision, 0, &stop.reason);
+        gate.record_raw(
+            "unknown",
+            "",
+            "mcp",
+            &subject,
+            stop.decision,
+            0,
+            &stop.reason,
+        );
     })?;
     let leak_note = gate.check_leak(&arguments).inspect_err(|stop| {
         gate.record(&lease, "mcp", &subject, stop.decision, 0, &stop.reason);
     })?;
-    let why = gate.check_policy(&lease, &subject, &arguments).await.inspect_err(|stop| {
-        gate.record(&lease, "mcp", &subject, stop.decision, 0, &stop.reason);
-    })?;
+    let why = gate
+        .check_policy(&lease, &subject, &arguments)
+        .await
+        .inspect_err(|stop| {
+            gate.record(&lease, "mcp", &subject, stop.decision, 0, &stop.reason);
+        })?;
     let detail = match leak_note {
         Some(note) => format!("{why}; {note}"),
         None => why,
