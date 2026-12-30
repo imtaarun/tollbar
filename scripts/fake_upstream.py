@@ -15,6 +15,13 @@ class Handler(BaseHTTPRequestHandler):
             "authorization": self.headers.get("authorization"),
             "body": body,
         }
+        # /redirect points somewhere else, to test that tollbar does not follow it.
+        if self.path.startswith("/redirect"):
+            self.send_response(302)
+            self.send_header("location", "http://127.0.0.1:7980/landed")
+            self.send_header("content-length", "0")
+            self.end_headers()
+            return
         # /leak makes the "service" send the real key back, to test redaction.
         if self.path.startswith("/leak"):
             answer["oops"] = "your key is " + (self.headers.get("authorization") or "")

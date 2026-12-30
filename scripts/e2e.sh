@@ -46,6 +46,7 @@ upstreams = ["fake"]
 mcp = ["fakemcp"]
 rules = [
   { match = "DELETE *", action = "deny" },
+  { match = "GET /fake/secret*", action = "deny" },
   { match = "POST /fake/issues*", action = "approve" },
   { match = "tool:fakemcp/delete_*", action = "deny" },
 ]
@@ -73,6 +74,24 @@ expect "tollbar run gives the agent a working env" "$OUT" "/from-run"
 echo "Policy"
 OUT=$(curl -s -X DELETE http://127.0.0.1:7979/u/fake/repos/x -H "Authorization: Bearer $TOKEN")
 expect "DELETE is denied by rule" "$OUT" "tollbar_denied"
+
+echo "Path tricks"
+OUT=$(curl -s --path-as-is "http://127.0.0.1:7979/u/fake//./secret" -H "Authorization: Bearer $TOKEN")
+expect "// and . segments still hit the rule" "$OUT" "tollbar_denied"
+OUT=$(curl -s "http://127.0.0.1:7979/u/fake/%73ecret" -H "Authorization: Bearer $TOKEN")
+expect "percent-encoded letters still hit the rule" "$OUT" "tollbar_denied"
+OUT=$(curl -s -o /dev/null -w '%{http_code}' --path-as-is "http://127.0.0.1:7979/u/fake/x/../secret" -H "Authorization: Bearer $TOKEN")
+expect ".. in the path is refused" "$OUT" "400"
+OUT=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:7979/u/fake/x/%2e%2e/secret" -H "Authorization: Bearer $TOKEN")
+expect "encoded .. is refused" "$OUT" "400"
+OUT=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:7979/u/fake/%2573ecret" -H "Authorization: Bearer $TOKEN")
+expect "double-encoded path is refused" "$OUT" "400"
+OUT=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:7979/u/fake/secre%3Ft" -H "Authorization: Bearer $TOKEN")
+expect "encoded ? is refused" "$OUT" "400"
+
+echo "Redirects"
+OUT=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:7979/u/fake/redirect -H "Authorization: Bearer $TOKEN")
+expect "redirect goes back to the agent, not followed" "$OUT" "302 http://127.0.0.1:7980/landed"
 
 echo "Human approval"
 curl -s -X POST http://127.0.0.1:7979/u/fake/issues -H "x-api-key: $TOKEN" -d '{"title":"hi"}' > approved.out & WAITER=$!
@@ -103,13 +122,17 @@ MCP_IN='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_files","arguments":{}}}
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"delete_repo","arguments":{}}}
 {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"whoami","arguments":{}}}
-{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"send","arguments":{"text":"ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}'
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"send","arguments":{"text":"ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
+[{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"delete_batch","arguments":{}}}]
+not json'
 OUT=$( (echo "$MCP_IN"; sleep 1) | "$BIN" mcp --agent bot --server fakemcp 2>/dev/null)
 expect "allowed tool runs" "$OUT" "ran list_files"
 expect "denied tool returns an error to the model" "$OUT" "denied by rule 'tool:fakemcp/delete_*'"
 reject "denied tool never reached the server" "$OUT" "ran delete_repo"
 expect "server's real key is redacted" "$OUT" "key=[REDACTED:fake]"
 expect "token in tool arguments is blocked" "$OUT" "github token"
+expect "batches are refused" "$OUT" "batches are not supported"
+reject "batched tool never reached the server" "$OUT" "ran delete_batch"
 
 echo "Revocation and timeline"
 "$BIN" revoke "$(curl -s http://127.0.0.1:7979/v1/leases -H "Authorization: Bearer $TOLLBAR_ADMIN_TOKEN" | python3 -c 'import json,sys; print([l["id"] for l in json.load(sys.stdin) if l["task"]=="e2e test"][0])')" >/dev/null

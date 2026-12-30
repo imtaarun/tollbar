@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::gate::{Gate, Stop, mint_lease, truncate};
-use crate::policy::http_subject;
+use crate::policy::{clean_path, http_subject};
 
 const DASHBOARD: &str = include_str!("dashboard.html");
 
@@ -59,7 +59,27 @@ async fn proxy(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let subject = http_subject(method.as_str(), &upstream_name, &rest);
+    // The same clean path goes to the policy check and to the upstream,
+    // so a rule always sees what the upstream gets.
+    let Some(path) = clean_path(&rest) else {
+        let stop = Stop {
+            status: 400,
+            decision: "bad_path",
+            reason: "path has '..' or encoded characters tollbar does not forward".into(),
+        };
+        let subject = http_subject(method.as_str(), &upstream_name, &rest);
+        gate.record_raw(
+            "unknown",
+            "",
+            "http",
+            &subject,
+            stop.decision,
+            400,
+            &stop.reason,
+        );
+        return stop_response(&stop);
+    };
+    let subject = http_subject(method.as_str(), &upstream_name, &path);
 
     // 1. Lease and scope.
     let lease = match gate.check_lease(lease_token(&headers).as_deref(), &upstream_name) {
@@ -123,7 +143,10 @@ async fn proxy(
     };
 
     // 4. Swap the lease token for the real key and forward.
-    let mut url = format!("{}/{}", upstream.url.trim_end_matches('/'), rest);
+    let mut url = format!("{}/{}", upstream.url.trim_end_matches('/'), path);
+    if rest.ends_with('/') && !path.is_empty() {
+        url.push('/'); // some APIs need the trailing slash
+    }
     if let Some(q) = &query {
         url.push('?');
         url.push_str(q);

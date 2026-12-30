@@ -25,6 +25,23 @@ pub fn http_subject(method: &str, upstream: &str, path: &str) -> String {
     format!("{} /{upstream}/{path}", method.to_uppercase())
 }
 
+/// Cleans a request path (already percent-decoded by axum) so the policy check
+/// and the outgoing URL use the exact same path. Drops empty and "." segments.
+/// Returns None for ".." and for characters that were percent-encoded and would
+/// change meaning when sent on (% ? # \).
+pub fn clean_path(path: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => return None,
+            _ if part.contains(['%', '?', '#', '\\']) => return None,
+            _ => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
 /// MCP subject: "tool:github/create_issue".
 pub fn tool_subject(server: &str, tool: &str) -> String {
     format!("tool:{server}/{tool}")
@@ -86,6 +103,16 @@ mod tests {
             decide(&a, &http_subject("GET", "github", "/user")).0,
             Action::Allow
         );
+    }
+
+    #[test]
+    fn clean_paths() {
+        assert_eq!(clean_path("/repos//a/./b/"), Some("repos/a/b".into()));
+        assert_eq!(clean_path("repos/a/../b"), None);
+        assert_eq!(clean_path("repos/%69ssues"), None); // was %2569
+        assert_eq!(clean_path("repos/a?admin=1"), None); // was %3F
+        assert_eq!(clean_path("repos/a#x"), None);
+        assert_eq!(clean_path("repos\\..\\b"), None);
     }
 
     #[test]
