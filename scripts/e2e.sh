@@ -74,6 +74,10 @@ echo "Policy"
 OUT=$(curl -s -X DELETE http://127.0.0.1:7979/u/fake/repos/x -H "Authorization: Bearer $TOKEN")
 expect "DELETE is denied by rule" "$OUT" "tollbar_denied"
 
+echo "Redirects"
+OUT=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:7979/u/fake/redirect -H "Authorization: Bearer $TOKEN")
+expect "redirect goes back to the agent, not followed" "$OUT" "302 http://127.0.0.1:7980/landed"
+
 echo "Human approval"
 curl -s -X POST http://127.0.0.1:7979/u/fake/issues -H "x-api-key: $TOKEN" -d '{"title":"hi"}' > approved.out & WAITER=$!
 sleep 1

@@ -50,7 +50,12 @@ impl Gate {
             store,
             guard,
             secrets,
-            http: reqwest::Client::new(),
+            // Never follow redirects: a redirect to another host would carry the
+            // real key in custom auth headers (like x-api-key) and skip the policy
+            // check for the new URL. 3xx answers go back to the agent as they are.
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?,
             approval_timeout_ms,
         })
     }
