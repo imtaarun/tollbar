@@ -107,7 +107,18 @@ pub async fn run(
     // Reader: client -> real server, checking tool calls.
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Some(line) = lines.next_line().await? {
-        let message: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        if line.trim().is_empty() {
+            continue;
+        }
+        // Only single JSON-RPC messages are passed on. A batch (a JSON array) or
+        // anything unparsable is refused, so nothing reaches the server unchecked.
+        let message: Value = match serde_json::from_str(&line) {
+            Ok(m @ Value::Object(_)) => m,
+            _ => {
+                let _ = to_client.send(batch_error()).await;
+                continue;
+            }
+        };
         if message["method"] == "tools/call" {
             let (gate, token, server_name) = (gate.clone(), token.clone(), server_name.to_string());
             let (to_child, to_client) = (to_child.clone(), to_client.clone());
@@ -184,6 +195,16 @@ async fn check_tool_call(
     };
     gate.record(&lease, "mcp", &subject, "allowed", 0, &detail);
     Ok(())
+}
+
+/// JSON-RPC "invalid request" for batches and lines that are not one message.
+fn batch_error() -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": { "code": -32600, "message": "tollbar: send one JSON-RPC message per line; batches are not supported" }
+    })
+    .to_string()
 }
 
 /// A tool error the model can read, as the MCP spec describes.

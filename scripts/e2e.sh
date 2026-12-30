@@ -107,13 +107,17 @@ MCP_IN='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_files","arguments":{}}}
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"delete_repo","arguments":{}}}
 {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"whoami","arguments":{}}}
-{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"send","arguments":{"text":"ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}'
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"send","arguments":{"text":"ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
+[{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"delete_batch","arguments":{}}}]
+not json'
 OUT=$( (echo "$MCP_IN"; sleep 1) | "$BIN" mcp --agent bot --server fakemcp 2>/dev/null)
 expect "allowed tool runs" "$OUT" "ran list_files"
 expect "denied tool returns an error to the model" "$OUT" "denied by rule 'tool:fakemcp/delete_*'"
 reject "denied tool never reached the server" "$OUT" "ran delete_repo"
 expect "server's real key is redacted" "$OUT" "key=[REDACTED:fake]"
 expect "token in tool arguments is blocked" "$OUT" "github token"
+expect "batches are refused" "$OUT" "batches are not supported"
+reject "batched tool never reached the server" "$OUT" "ran delete_batch"
 
 echo "Revocation and timeline"
 "$BIN" revoke "$(curl -s http://127.0.0.1:7979/v1/leases -H "Authorization: Bearer $TOLLBAR_ADMIN_TOKEN" | python3 -c 'import json,sys; print([l["id"] for l in json.load(sys.stdin) if l["task"]=="e2e test"][0])')" >/dev/null
